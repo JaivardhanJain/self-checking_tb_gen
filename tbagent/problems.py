@@ -127,3 +127,56 @@ def all_problems(repo: Path) -> list[Problem]:
             except ValueError:
                 continue
     return sorted(out, key=lambda p: p.number)
+
+
+@dataclass
+class Port:
+    direction: str   # input / output / inout
+    name: str
+    width: int
+
+
+def _eval_width(rng: str | None) -> int:
+    if not rng:
+        return 1
+    hi, lo = rng.split(":", 1)
+    try:
+        return abs(int(eval(hi, {"__builtins__": {}})) - int(eval(lo, {"__builtins__": {}}))) + 1
+    except Exception as e:  # parameterised widths aren't used in HDLBits top modules
+        raise ValueError(f"can't evaluate port range [{rng}]") from e
+
+
+def parse_ports(interface: str) -> list[Port]:
+    """Parse port directions/widths from the header returned by extract_interface().
+
+    Handles ANSI lists where a direction carries over (`input [7:0] a, b`) and the non-ANSI
+    form where directions are declared in the body.
+    """
+    text = re.sub(r"\s+", " ", interface)
+    m = re.search(r"module\s+top_module\s*(?:#\s*\(.*?\)\s*)?\((.*?)\)\s*;", text)
+    if not m:
+        raise ValueError("can't find port list")
+    ansi = re.search(r"\b(input|output|inout)\b", m.group(1))
+    decl_text = m.group(1) if ansi else text[m.end():]
+    items = re.split(r"[,;]", decl_text)
+    ports: list[Port] = []
+    direction, rng = None, None
+    for item in items:
+        item = item.strip()
+        if not item:
+            continue
+        d = re.match(r"(input|output|inout)\b\s*(.*)", item)
+        if d:
+            direction, rest = d.group(1), d.group(2)
+            rest = re.sub(r"^(wire|reg|logic|signed|unsigned)\s+", "", rest)
+            rest = re.sub(r"^(signed|unsigned)\s+", "", rest)
+            r = re.match(r"\[([^\]]+)\]\s*(.*)", rest)
+            rng, rest = (r.group(1), r.group(2)) if r else (None, rest)
+        else:
+            rest = item
+        name = re.match(r"(\w+)", rest.strip())
+        if direction and name:
+            ports.append(Port(direction, name.group(1), _eval_width(rng)))
+    if not ports:
+        raise ValueError("no ports parsed")
+    return ports

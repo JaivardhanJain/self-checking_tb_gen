@@ -79,18 +79,31 @@ def classify_sim_output(stdout: str) -> Outcome:
 
 
 def run(tb_src: str, dut_src: str, *, timeout_s: float = 20.0, workdir: Path | None = None) -> SimResult:
-    """Compile tb + dut with iverilog -g2012, run with vvp, return a classified result."""
+    """Compile tb + dut with iverilog -g2012, run with vvp, return a classified result.
+
+    With no workdir, a temporary directory is used and deleted afterwards.
+    """
+    if workdir is None:
+        with tempfile.TemporaryDirectory(prefix="tbagent_", ignore_cleanup_errors=True) as tmp:
+            return _run_in(Path(tmp), tb_src, dut_src, timeout_s)
+    return _run_in(Path(workdir), tb_src, dut_src, timeout_s)
+
+
+def _run_in(tmp: Path, tb_src: str, dut_src: str, timeout_s: float) -> SimResult:
     # Resolve: iverilog runs with cwd=tmp, so a relative -o path would be resolved twice.
-    tmp = (Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="tbagent_"))).resolve()
+    tmp = tmp.resolve()
     tmp.mkdir(parents=True, exist_ok=True)
     (tmp / "tb.sv").write_text(tb_src, encoding="utf-8")
     (tmp / "dut.sv").write_text(dut_src, encoding="utf-8")
     out = tmp / "sim.vvp"
 
-    comp = subprocess.run(
-        [_tool("iverilog"), "-g2012", "-Wall", "-s", TB_TOP, "-o", str(out), "tb.sv", "dut.sv"],
-        cwd=tmp, capture_output=True, text=True, timeout=60,
-    )
+    try:
+        comp = subprocess.run(
+            [_tool("iverilog"), "-g2012", "-s", TB_TOP, "-o", str(out), "tb.sv", "dut.sv"],
+            cwd=tmp, capture_output=True, text=True, timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return SimResult(Outcome.COMPILE_ERROR, "iverilog timed out", ["iverilog timed out (elaboration loop?)"])
     comp_log = (comp.stdout + comp.stderr).strip()
     if comp.returncode != 0:
         return SimResult(Outcome.COMPILE_ERROR, comp_log, parse_log(comp_log))
