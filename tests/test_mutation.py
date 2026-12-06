@@ -152,3 +152,12 @@ def test_differential_harness_with_icarus():
     assert sim.run(harness, paired_dut(FSM, FSM)).passed, "golden vs golden must match"
     stuck = FSM.replace("j ? ON : OFF", "OFF")
     assert sim.run(harness, paired_dut(FSM, stuck)).outcome is sim.Outcome.FAIL
+
+
+def test_casez_patterns_are_not_ternaries():
+    src = ("module top_module(input [3:0] in, output reg [1:0] pos);\n always @(*) begin\n"
+           "  casez (in)\n   4'b???1: pos = 2'd0;\n   4'b??10: pos = 2'd1;\n   default: pos = 2'd0;\n"
+           "  endcase\n end\nendmodule\n")
+    ms = generate_mutants(src)
+    assert not any(m.op == "ternary_stuck" for m in ms)
+    assert all("4'b???1" in m.src or m.op == "case_item_drop" for m in ms if m.line == 4)

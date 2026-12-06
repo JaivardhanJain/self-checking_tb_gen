@@ -205,6 +205,8 @@ def _constant_sites(src, masked, blocks):
             continue
         new = val ^ 1
         new_digits = format(new, {2: "b", 10: "d", 16: "x", 8: "o"}[radix])
+        bare = digits.replace("_", "")
+        new_digits = new_digits.zfill(len(bare)) if radix != 10 else new_digits  # keep 3'b011 -> 3'b010
         taken.append((m.start(), m.end()))
         yield m.start(), m.end(), f"{width}'{signed}{base}{new_digits}", "constant"
     for m in re.finditer(r"(?<![\w'.$])\d+(?![\w'.])", masked):
@@ -350,6 +352,8 @@ def generate_mutants(src: str) -> list[Mutant]:
     allowed = _reachable_spans(masked)
     excluded = _excluded_ranges(masked)
     blocks = _always_blocks(masked)
+    # Sized literals, including casez patterns like 8'b??10_0000: only mutated as a whole.
+    literals = {(m.start(), m.end()) for m in re.finditer(r"\d*'[sS]?[bBdDhHoO][0-9a-fA-FxXzZ?_]+", masked)}
     seen = {re.sub(r"\s+", "", src)}
     mutants: list[Mutant] = []
     for finder in _FINDERS:
@@ -357,6 +361,8 @@ def generate_mutants(src: str) -> list[Mutant]:
             if not any(a <= s and e <= b for a, b in allowed):
                 continue
             if any(a <= s < b for a, b in excluded):
+                continue
+            if (s, e) not in literals and any(a <= s < b for a, b in literals):
                 continue
             new_src = src[:s] + repl + src[e:]
             key = re.sub(r"\s+", "", new_src)
