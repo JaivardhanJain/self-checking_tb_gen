@@ -104,3 +104,27 @@ def test_prompts_hide_rtl_by_default():
     assert "black box" in initial_prompt("X", "spec", "module top_module();", None)
     assert "assign" in initial_prompt("X", "spec", "iface", "assign y = a;")
     assert "known-correct" in feedback_prompt("fail", ["ERROR: x"], "log")
+
+
+def test_run_with_relative_workdir_uses_absolute_paths(tmp_path, monkeypatch):
+    """Regression: gen passes a relative run dir; iverilog runs with cwd=workdir, so the
+    -o path must be absolute or it resolves to workdir/workdir/sim.vvp."""
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "TB_PASS\n", ""
+
+    def fake_run(cmd, cwd=None, **kw):
+        calls.append((cmd, Path(cwd)))
+        return Done()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sim, "_tool", lambda name: name)
+    monkeypatch.setattr(sim.subprocess, "run", fake_run)
+    res = sim.run("module tb; endmodule", "module top_module; endmodule", workdir=Path("runs/x/attempt_0"))
+    assert res.passed
+    iverilog_cmd, cwd = calls[0]
+    out = Path(iverilog_cmd[iverilog_cmd.index("-o") + 1])
+    assert out.is_absolute() and cwd.is_absolute()
+    assert out == tmp_path / "runs/x/attempt_0/sim.vvp"
+    assert Path(calls[1][0][-1]) == out

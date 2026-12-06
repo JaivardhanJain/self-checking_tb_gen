@@ -80,7 +80,8 @@ def classify_sim_output(stdout: str) -> Outcome:
 
 def run(tb_src: str, dut_src: str, *, timeout_s: float = 20.0, workdir: Path | None = None) -> SimResult:
     """Compile tb + dut with iverilog -g2012, run with vvp, return a classified result."""
-    tmp = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="tbagent_"))
+    # Resolve: iverilog runs with cwd=tmp, so a relative -o path would be resolved twice.
+    tmp = (Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="tbagent_"))).resolve()
     tmp.mkdir(parents=True, exist_ok=True)
     (tmp / "tb.sv").write_text(tb_src, encoding="utf-8")
     (tmp / "dut.sv").write_text(dut_src, encoding="utf-8")
